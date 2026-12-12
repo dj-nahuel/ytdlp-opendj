@@ -1,8 +1,10 @@
 //! "Use my browser's sign-in": the add-on finds the DJ's default browser,
 //! checks that it's signed in to the site (yt-dlp reads its cookies, as
-//! downloads will), and says so. When it isn't, the site's sign-in page
-//! opens in that browser and the add-on checks again by itself; when
-//! Safari's cookies are walled off, the Full Disk Access page opens.
+//! downloads will), and says so. Right after the DJ switches it on, when it
+//! isn't signed in, the site's sign-in page opens in that browser and the
+//! add-on checks again by itself; when Safari's cookies are walled off, the
+//! Full Disk Access page opens. At launch nothing opens: Settings only says
+//! what's missing.
 //!
 //! Google stopped yt-dlp signing in to YouTube by itself in 2024, so the
 //! browser's own sign-in is the only way in.
@@ -242,10 +244,18 @@ impl SignIn {
     }
 
     /// Looks for `kind`'s sign-in in `browser` with yt-dlp at `program`,
-    /// keeping temporary files in `dir`. Opens the sign-in page (or Full
-    /// Disk Access) when that's what's missing, and looks again for a
-    /// while. Returns at once.
-    pub fn start(&self, program: PathBuf, browser: String, kind: Kind, dir: PathBuf) {
+    /// keeping temporary files in `dir`. With `open_pages` (the DJ just
+    /// switched the sign-in on), opens the sign-in page (or Full Disk
+    /// Access) when that's what's missing, and looks again for a while;
+    /// otherwise only says what's missing. Returns at once.
+    pub fn start(
+        &self,
+        program: PathBuf,
+        browser: String,
+        kind: Kind,
+        dir: PathBuf,
+        open_pages: bool,
+    ) {
         let me = {
             let mut r = self.run.lock().unwrap();
             *r += 1;
@@ -261,6 +271,9 @@ impl SignIn {
                     return;
                 }
                 *this.state.lock().unwrap() = state.clone();
+                if !open_pages {
+                    return;
+                }
                 match state {
                     State::NotSignedIn(_) => {
                         let since = *opened.get_or_insert_with(|| {
