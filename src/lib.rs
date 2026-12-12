@@ -71,6 +71,12 @@ pub struct YtDlp {
     /// default browser.
     browser: Option<String>,
     signin: signin::SignIn,
+    /// Whether the next sign-in check may open the sign-in page or Full
+    /// Disk Access: only after the DJ switches the sign-in on in this run,
+    /// never at launch, when they didn't just ask for it.
+    signin_asked: bool,
+    /// Whether settings came in before (the first time is at launch).
+    configured: bool,
     /// Whether a sign-in was handed to downloads, to take back when off.
     handed: std::cell::Cell<bool>,
     /// SoundCloud: the DJ's profile page, whose likes and sets are listed.
@@ -95,6 +101,8 @@ impl YtDlp {
             use_signin: false,
             browser: None,
             signin: signin::SignIn::default(),
+            signin_asked: false,
+            configured: false,
             handed: std::cell::Cell::new(false),
             profile: None,
         }
@@ -135,8 +143,13 @@ impl YtDlp {
     fn sync_signin(&self) {
         if self.use_signin && self.signin.state() == signin::State::Off {
             if let (Some(program), Some(browser)) = (self.tool.program(), &self.browser) {
-                self.signin
-                    .start(program, browser.clone(), self.kind, self.dir.clone());
+                self.signin.start(
+                    program,
+                    browser.clone(),
+                    self.kind,
+                    self.dir.clone(),
+                    self.signin_asked,
+                );
             }
         }
         // Only a source using the sign-in touches it, so one switched off
@@ -394,6 +407,14 @@ impl Plugin for YtDlp {
         if use_signin != self.use_signin || browser != self.browser || !use_signin {
             self.signin.off();
         }
+        // Switched on now, not already on at launch.
+        self.signin_asked = signin_asked(
+            self.signin_asked,
+            self.configured,
+            self.use_signin,
+            use_signin,
+        );
+        self.configured = true;
         self.use_signin = use_signin;
         self.browser = browser;
         self.profile = browse::profile(config.get("profile"));
@@ -401,6 +422,13 @@ impl Plugin for YtDlp {
         self.deno.ensure(&self.dir, self.use_deno, self.update);
         self.pass_deno();
     }
+}
+
+/// Whether the sign-in check may open pages: the sign-in is on, and was
+/// switched on after launch (settings came in before, with it off), or
+/// already counted as asked for.
+fn signin_asked(asked: bool, configured: bool, was_on: bool, on: bool) -> bool {
+    on && (asked || (configured && !was_on))
 }
 
 impl SearchSource for YtDlp {
@@ -683,6 +711,21 @@ impl SearchSource for YtDlp {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn signin_opens_pages_only_when_switched_on_after_launch() {
+        // At launch, already on: no pages open by themselves.
+        assert!(!signin_asked(false, false, false, true));
+        // Switched on later in the run: they may.
+        assert!(signin_asked(false, true, false, true));
+        // Settings saved again while on: still asked for.
+        assert!(signin_asked(true, true, true, true));
+        // Saved again while on, but on since launch: not.
+        assert!(!signin_asked(false, true, true, true));
+        // Off: never.
+        assert!(!signin_asked(true, true, true, false));
+    }
+
     use super::*;
     use std::time::Duration;
     use tool::Ready;
